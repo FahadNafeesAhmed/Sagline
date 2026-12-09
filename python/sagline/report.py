@@ -56,7 +56,9 @@ def survey_curve(c: dict, S: float, u: np.ndarray) -> tuple[np.ndarray, np.ndarr
 
 
 def state_curve(c: dict, S: float, u: np.ndarray, kind: str, type_name: str, side: float = 1.0):
-    """Hot-day or blowout position of a conductor for one candidate type."""
+    """Hot-day or blowout position of a conductor for one candidate type.
+
+    As in the onboard code, sideways it starts from the surveyed curve."""
     cand = next((k for k in c["candidates"] if k["type"] == type_name), None)
     if cand is None or not c["physics"]:
         return None
@@ -65,8 +67,8 @@ def state_curve(c: dict, S: float, u: np.ndarray, kind: str, type_name: str, sid
     a = cand["a_hot_m"] if kind == "hot" else cand["a_blowout_m"]
     d = catenary_drop(a, S, zb - za, u)
     th = 0.0 if kind == "hot" else np.radians(cand["swing_deg"])
-    f = c["fit"]
-    return f["v0"] + f["v1"] * u + side * d * np.sin(th), chord - d * np.cos(th)
+    v_survey, _ = survey_curve(c, S, u)
+    return v_survey + side * d * np.sin(th), chord - d * np.cos(th)
 
 
 # ------------------------------------------------------------------ outputs

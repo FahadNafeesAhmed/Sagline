@@ -18,3 +18,11 @@ core/build/
 # editors
 .vscode/
 .idea/
+
+# generated viewers (rebuild with python -m sagline.viewer)
+viewer/
+
+# reports: only the final score files are kept
+reports/*
+!reports/dev5.json
+!reports/test*.json

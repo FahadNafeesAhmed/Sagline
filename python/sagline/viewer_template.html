@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sagline corridor viewer</title>
+<style>
+/* VOICE: a clinical inspection record, plain and exact
+   IDEA: a utility's vegetation inspection sheet clipped beside the scan
+   PICTURE: the 3D corridor itself, large; flagged trees in red, orange, yellow
+   COLOUR and TYPE: black on white, Times New Roman; colour only carries data
+   LAYOUT: canvas fills the left, work orders in a ruled column on the right; stacked under 900px */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#121212);--ink:light-dark(#000,#ececec);--rule:light-dark(#000,#8a8a8a);--mute:light-dark(#555,#a8a8a8);--cv:light-dark(#f3f3f1,#0a0a0a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Times New Roman",Times,serif;overflow-x:clip}
+header{padding:14px max(2vw,14px) 10px;border-bottom:2px solid var(--rule)}
+h1{font-size:clamp(22px,3vw,32px);line-height:1.1;margin:0 0 4px;text-wrap:balance}
+.sub{color:var(--mute);margin:0;font-size:15px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 350px;height:calc(100vh - 86px);min-height:520px}
+.fig{position:relative;background:var(--cv)}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+.msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px}.msg[hidden]{display:none}
+.hint{position:absolute;left:8px;bottom:6px;font-size:13px;color:var(--mute);background:color-mix(in srgb,var(--cv) 85%,transparent);padding:2px 6px}
+aside{border-left:1px solid var(--rule);padding:6px 14px 16px;overflow:auto}
+h2{font-size:17px;margin:14px 0 6px;border-bottom:1px solid var(--rule);padding-bottom:2px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:5px 4px;border-bottom:1px solid color-mix(in srgb,var(--rule) 30%,transparent);text-align:left}
+.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.go{cursor:pointer}tr.go:hover,tr.go.on{background:color-mix(in srgb,var(--ink) 9%,transparent)}
+.sw{display:inline-block;width:12px;height:12px;border:1px solid var(--rule);flex:none}
+label.t{display:flex;align-items:center;gap:8px;min-height:34px;font-size:15px}
+input[type=checkbox]{width:18px;height:18px;margin:0}
+input[type=range]{width:100%;height:34px}
+button{font:inherit;min-height:44px;padding:4px 14px;border:1px solid var(--rule);background:var(--bg);color:var(--ink);cursor:pointer}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.note{font-size:13px;color:var(--mute)}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;font-size:14px;margin:0}dt{color:var(--mute)}dd{margin:0}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr);height:auto}.fig{height:62vh;min-height:360px}aside{border-left:0;border-top:1px solid var(--rule)}}
+</style></head><body>
+<header><h1 id="title">Loading the corridor</h1><p class="sub" id="sub">Reading scene.bin</p></header>
+<main>
+<div class="fig" id="fig"><canvas id="cv" tabindex="0" aria-label="3D view of the line corridor"></canvas>
+<div class="msg" id="msg"><div><p id="prog">Loading…</p>
+<p class="note" id="pick" hidden>The page could not read scene.bin next to it (opened straight from disk?).<br>
+<label>Open scene.bin: <input type="file" id="file" accept=".bin"></label></p></div></div>
+<div class="hint">Drag: orbit · Right-drag or Shift-drag: pan · Wheel or pinch: zoom</div></div>
+<aside>
+<h2>Trees to act on</h2><div id="trees"><p class="note">None loaded yet.</p></div>
+<h2>Layers</h2><div id="layers"></div>
+<label class="t" for="size">Point size</label><input type="range" id="size" min="1" max="7" step="0.5" value="2.5">
+<p><button id="home" type="button">Reset view</button></p>
+<h2>About this run</h2><div id="about" class="note"></div>
+</aside></main>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fx = (v, d = 2) => v == null || !isFinite(v) ? '–' : Number(v).toFixed(d);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+// point layers 0-5 classes, 6-8 trees P1-P3; line kinds 0 survey, 1 hot, 2 blowout, 3 poles, 4-6 tree markers
+const PT = ['Ground', 'Vegetation', 'Wire points', 'Poles', 'Buildings', 'Other', 'P1 trees: act now', 'P2 trees: inside clearance', 'P3 trees: watch'];
+const LN = ['Conductors as surveyed', 'Hot day (maximum operating temperature)', 'Blowout wind', 'Pole axes'];
+const PAL = {light: ['#b9a98b','#7da469','#4a4a4a','#8a4b2a','#9c9c9c','#c8c8c8','#d4141c','#f07a12','#d1ad00'],
+             dark:  ['#6f6552','#4d7a40','#a9a9a9','#c87a4c','#757575','#4f4f4f','#ff4545','#ff9a3c','#ffd60a']};
+const LPAL = {light: ['#000000','#d4141c','#1d5fc4','#8a4b2a','#d4141c','#f07a12','#d1ad00'],
+              dark:  ['#f2f2f2','#ff4545','#5c9dff','#c87a4c','#ff4545','#ff9a3c','#ffd60a']};
+const showP = PT.map(() => 1), showL = LN.map(() => 1);
+const cv = $('#cv'), gl = cv.getContext('webgl', {antialias: true});
+let meta = null, nPts = 0, nLine = 0, prog = null, lprog = null, bufs = {}, queued = false;
+const cam = {t: [0, 0, 0], yaw: -2.3, pitch: 0.55, r: 300}, home = {};
+
+const dark = () => { const t = document.documentElement.dataset.theme;
+  return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; };
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+
+function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+function program(vs, fs) { const p = gl.createProgram();
+  gl.attachShader(p, shader(gl.VERTEX_SHADER, vs)); gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p; }
+const FS = 'precision mediump float;varying vec3 v_c;void main(){gl_FragColor=vec4(v_c,1.0);}';
+const VS_P = `attribute vec3 a_p;attribute vec2 a_t;uniform mat4 u_m;uniform float u_s,u_sz;uniform vec3 u_pal[9];uniform float u_on[9];varying vec3 v_c;
+void main(){int c=int(a_t.x+0.5);int p=int(a_t.y+0.5);int i=(p>=1&&p<=3)?5+p:(c>5?5:c);
+float on=0.0;vec3 col=vec3(0.0);for(int k=0;k<9;k++){if(k==i){on=u_on[k];col=u_pal[k];}}
+if(on<0.5){gl_Position=vec4(2.0,2.0,2.0,1.0);gl_PointSize=0.0;return;}
+v_c=col;gl_Position=u_m*vec4(a_p*u_s,1.0);gl_PointSize=i>5?u_sz*1.3:u_sz;}`;
+const VS_L = `attribute vec3 a_p;attribute float a_k;uniform mat4 u_m;uniform vec3 u_pal[7];uniform float u_on[7];varying vec3 v_c;
+void main(){int i=int(a_k+0.5);float on=0.0;vec3 col=vec3(0.0);for(int k=0;k<7;k++){if(k==i){on=u_on[k];col=u_pal[k];}}
+if(on<0.5){gl_Position=vec4(2.0,2.0,2.0,1.0);return;}v_c=col;gl_Position=u_m*vec4(a_p,1.0);}`;
+
+function persp(fy, a, n, f) { const t = 1 / Math.tan(fy / 2);
+  return [t / a, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0]; }
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+function view() { const cp = Math.cos(cam.pitch);
+  const eye = [cam.t[0] + cam.r * cp * Math.cos(cam.yaw), cam.t[1] + cam.r * cp * Math.sin(cam.yaw), cam.t[2] + cam.r * Math.sin(cam.pitch)];
+  const z = norm(sub3(eye, cam.t)), x = norm(cross([0, 0, 1], z)), y = cross(z, x);
+  return {eye, x, y, m: [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1]}; }
+function mul(a, b) { const o = new Array(16).fill(0);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; }
+
+function draw() { if (!queued) { queued = true; requestAnimationFrame(render); } }
+function render() {
+  queued = false; if (!meta) return;
+  const w = cv.width, h = cv.height, theme = dark() ? 'dark' : 'light';
+  gl.viewport(0, 0, w, h); gl.clearColor(...rgb(theme === 'dark' ? '#0a0a0a' : '#f3f3f1'), 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
+  const M = mul(persp(0.87, w / Math.max(1, h), Math.max(0.05, cam.r * 0.004), cam.r * 30 + 3000), view().m);
+  gl.useProgram(prog);
+  gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'u_m'), false, M);
+  gl.uniform1f(gl.getUniformLocation(prog, 'u_s'), meta.scale);
+  gl.uniform1f(gl.getUniformLocation(prog, 'u_sz'), +$('#size').value * (window.devicePixelRatio || 1));
+  gl.uniform3fv(gl.getUniformLocation(prog, 'u_pal'), PAL[theme].flatMap(rgb));
+  gl.uniform1fv(gl.getUniformLocation(prog, 'u_on'), showP);
+  bind(prog, 'a_p', bufs.pos, 3, gl.SHORT); bind(prog, 'a_t', bufs.tag, 2, gl.UNSIGNED_BYTE);
+  gl.drawArrays(gl.POINTS, 0, nPts);
+  gl.useProgram(lprog);
+  gl.uniformMatrix4fv(gl.getUniformLocation(lprog, 'u_m'), false, M);
+  gl.uniform3fv(gl.getUniformLocation(lprog, 'u_pal'), LPAL[theme].flatMap(rgb));
+  gl.uniform1fv(gl.getUniformLocation(lprog, 'u_on'), [...showL, showP[6], showP[7], showP[8]]);
+  bind(lprog, 'a_p', bufs.lpos, 3, gl.FLOAT); bind(lprog, 'a_k', bufs.lkind, 1, gl.FLOAT);
+  gl.drawArrays(gl.LINES, 0, nLine);
+}
+function bind(p, name, buf, n, type) { const l = gl.getAttribLocation(p, name); if (l < 0) return;
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, type, false, 0, 0); }
+function upload(data) { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return b; }
+
+function parse(buf) {
+  const dv = new DataView(buf);
+  if (String.fromCharCode(...new Uint8Array(buf, 0, 4)) !== 'SGLV') throw new Error('not a Sagline scene file');
+  const jl = dv.getUint32(4, true);
+  meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, jl)));
+  let off = (8 + jl + 3) & ~3; nPts = meta.n;
+  const pos = new Int16Array(buf, off, nPts * 3); off = (off + nPts * 6 + 3) & ~3;
+  const tag = new Uint8Array(buf, off, nPts * 2);
+  bufs.pos = upload(pos); bufs.tag = upload(tag);
+  const lp = [], lk = [];
+  const seg = (a, b, k) => { lp.push(...a, ...b); lk.push(k, k); };
+  for (const L of meta.lines) for (let i = 3; i < L.p.length; i += 3) seg(L.p.slice(i - 3, i), L.p.slice(i, i + 3), L.k);
+  for (const p of meta.poles) seg([p.x, p.y, p.z0], [p.x, p.y, p.z0 + p.h], 3);
+  for (const t of meta.trees) seg([t.x, t.y, t.z], [t.x, t.y, t.z + 5], 3 + t.p);
+  nLine = lk.length; bufs.lpos = upload(new Float32Array(lp)); bufs.lkind = upload(new Float32Array(lk));
+  let ex = 0; for (let i = 0; i < pos.length; i += 3) ex = Math.max(ex, Math.abs(pos[i]), Math.abs(pos[i + 1]));
+  Object.assign(home, {t: [0, 0, 8], yaw: -2.3, pitch: 0.6, r: Math.max(60, ex * meta.scale * 1.5)});
+  Object.assign(cam, structuredClone(home));
+  page(); $('#msg').hidden = true; resize();
+}
+
+function page() {
+  const c = meta.counts, n12 = c.P1 + c.P2, tm = meta.timing || {};
+  $('#title').textContent = n12 ? `Tile ${meta.tile}: ${n12} tree${n12 > 1 ? 's' : ''} inside the clearance` : `Tile ${meta.tile}: no tree inside the clearance`;
+  $('#sub').textContent = `P1 ${c.P1} · P2 ${c.P2} · P3 ${c.P3} · ${meta.spans} spans, ${meta.conductors} conductors, ${meta.poles.length} poles · ${meta.n.toLocaleString()} of ${meta.n_total.toLocaleString()} points shown`;
+  const rows = meta.trees.slice(0, 300).map((t, i) => `<tr class="go" tabindex="0" data-i="${i}"><td><span class="sw" style="background:${PAL.light[5 + t.p]}"></span> P${t.p}</td><td>${esc(t.risk)}${t.incomplete ? '*' : ''}</td><td class="n">${fx(t.worst)}</td><td class="n">${fx(t.h, 1)}</td></tr>`).join('');
+  $('#trees').innerHTML = meta.trees.length ? `<table><thead><tr><th>Priority</th><th>Risk</th><th class="n">Worst m</th><th class="n">Height m</th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="note">Worst = smallest of the survey, hot-day and blowout clearances. * the nearest wire was not hung between two found poles, or was too sparse to fit a curve, so only its surveyed position is known; on a hot day it hangs lower. Select a row to fly to the tree.</p>` : '<p class="note">No tree at P1 to P3.</p>';
+  $('#layers').innerHTML = PT.map((n, i) => `<label class="t"><input type="checkbox" data-p="${i}" checked><span class="sw" style="background:${PAL.light[i]}"></span>${esc(n)}</label>`).join('')
+    + LN.map((n, i) => `<label class="t"><input type="checkbox" data-l="${i}" checked><span class="sw" style="background:${LPAL.light[i]}"></span>${esc(n)}</label>`).join('');
+  $('#about').innerHTML = `<dl><dt>Device</dt><dd>${esc(tm.device || '–')}</dd><dt>Flight</dt><dd>${fx(tm.flight_s, 1)} s of scanning</dd>
+    <dt>Processing</dt><dd>${fx(tm.processing_s, 1)} s, ${tm.throughput_pts_s ? Math.round(tm.throughput_pts_s).toLocaleString() : '–'} points/s</dd>
+    <dt>Report delay</dt><dd>median ${fx(tm.report_latency_median_s, 1)} s after the last scan of a span</dd>
+    <dt>Centre</dt><dd>E ${fx(meta.centre_easting, 1)}, N ${fx(meta.centre_northing, 1)} (EPSG ${esc(meta.epsg ?? '–')})</dd></dl>
+    <p>Clearance is the shortest distance from the tree to the conductor. Hot day: the conductor at its maximum operating temperature sags lower. Blowout: wind swings it sideways. The conductor type is not visible from the air, so the worst plausible type sets these curves.</p>`;
+}
+
+function fly(t) { const to = {t: [t.x, t.y, t.z - 3], r: 28, yaw: cam.yaw, pitch: 0.35}, from = structuredClone(cam);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { Object.assign(cam, to); draw(); return; }
+  const t0 = performance.now();
+  const step = now => { const k = clamp((now - t0) / 700, 0, 1), e = k * k * (3 - 2 * k);
+    cam.t = from.t.map((v, i) => v + (to.t[i] - v) * e); cam.r = from.r + (to.r - from.r) * e;
+    cam.pitch = from.pitch + (to.pitch - from.pitch) * e; render(); if (k < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step); }
+function pan(dx, dy) { const v = view(), s = cam.r * 0.9 / Math.max(1, cv.clientHeight);
+  for (let i = 0; i < 3; i++) cam.t[i] += (-dx * v.x[i] + dy * v.y[i]) * s; }
+
+const ptrs = new Map();
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey}); });
+cv.addEventListener('pointermove', e => { const p = ptrs.get(e.pointerId); if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  if (ptrs.size === 1) { if (p.pan) pan(dx, dy); else { cam.yaw -= dx * 0.006; cam.pitch = clamp(cam.pitch + dy * 0.006, -0.05, 1.55); } }
+  else { const o = [...ptrs].find(([id]) => id !== e.pointerId)[1];
+    const d0 = Math.hypot(p.x - o.x, p.y - o.y), d1 = Math.hypot(e.clientX - o.x, e.clientY - o.y);
+    if (d0 > 2 && d1 > 2) cam.r = clamp(cam.r * d0 / d1, 2, 8000); pan(dx / 2, dy / 2); }
+  p.x = e.clientX; p.y = e.clientY; draw(); });
+const lift = e => ptrs.delete(e.pointerId);
+cv.addEventListener('pointerup', lift); cv.addEventListener('pointercancel', lift);
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('wheel', e => { e.preventDefault(); cam.r = clamp(cam.r * Math.exp(e.deltaY * 0.0012), 2, 8000); draw(); }, {passive: false});
+cv.addEventListener('keydown', e => { const k = {ArrowLeft: [0.08, 0], ArrowRight: [-0.08, 0], ArrowUp: [0, 0.06], ArrowDown: [0, -0.06]}[e.key];
+  if (k) { e.preventDefault(); cam.yaw += k[0]; cam.pitch = clamp(cam.pitch + k[1], -0.05, 1.55); draw(); }
+  if (e.key === '+' || e.key === '-') { cam.r *= e.key === '+' ? 0.85 : 1.18; draw(); } });
+$('#layers').addEventListener('change', e => { const d = e.target.dataset;
+  if (d.p != null) showP[+d.p] = e.target.checked ? 1 : 0; if (d.l != null) showL[+d.l] = e.target.checked ? 1 : 0; draw(); });
+const pickRow = r => { if (!r) return; document.querySelectorAll('tr.on').forEach(x => x.classList.remove('on')); r.classList.add('on'); fly(meta.trees[+r.dataset.i]); };
+$('#trees').addEventListener('click', e => pickRow(e.target.closest('tr.go')));
+$('#trees').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickRow(e.target.closest('tr.go')); } });
+$('#size').addEventListener('input', draw);
+$('#home').addEventListener('click', () => { if (meta) { Object.assign(cam, structuredClone(home)); draw(); } });
+function resize() { const d = window.devicePixelRatio || 1; cv.width = Math.round(cv.clientWidth * d); cv.height = Math.round(cv.clientHeight * d); draw(); }
+const ro = new ResizeObserver(resize); ro.observe($('#fig'));
+const mo = new MutationObserver(draw); mo.observe(document.documentElement, {attributes: true, attributeFilter: ['data-theme']});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
+
+function fail(err) { $('#prog').textContent = err; }
+async function load() {
+  if (!gl) { fail('This browser cannot draw WebGL, which the viewer needs.'); return; }
+  try { prog = program(VS_P, FS); lprog = program(VS_L, FS); } catch (e) { fail('Shader error: ' + e.message); return; }
+  try {
+    const res = await fetch('scene.bin'); if (!res.ok) throw new Error(res.status);
+    const total = +res.headers.get('Content-Length') || 0, rd = res.body.getReader(), parts = []; let got = 0;
+    for (;;) { const {done, value} = await rd.read(); if (done) break; parts.push(value); got += value.length;
+      $('#prog').textContent = `Loading ${(got / 1e6).toFixed(1)}${total ? ' of ' + (total / 1e6).toFixed(1) : ''} MB`; }
+    const all = new Uint8Array(got); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
+    parse(all.buffer);
+  } catch (e) { $('#prog').textContent = 'scene.bin not found beside the page.'; $('#pick').hidden = false; }
+}
+$('#file').addEventListener('change', async e => { const f = e.target.files[0]; if (!f) return;
+  try { parse(await f.arrayBuffer()); } catch (err) { fail('Could not read that file: ' + err.message); } });
+load();
+}
+</script></body></html>

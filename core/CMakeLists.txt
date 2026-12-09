@@ -18,6 +18,7 @@ find_package(CUDAToolkit REQUIRED)
 add_library(sagline STATIC
   src/config.cpp
   src/stream.cpp
+  src/physics.cpp
 )
 target_include_directories(sagline PUBLIC include)
 target_link_libraries(sagline PUBLIC OpenMP::OpenMP_CXX CUDA::cudart)
@@ -25,3 +26,9 @@ target_compile_options(sagline PRIVATE
   $<$<COMPILE_LANGUAGE:CXX>:-O3 -Wall -Wextra>
   $<$<COMPILE_LANGUAGE:CUDA>:-O3 --extended-lambda --expt-relaxed-constexpr -Xcompiler=-fopenmp>)
 
+enable_testing()
+foreach(t test_physics)
+  add_executable(${t} tests/${t}.cpp)
+  target_link_libraries(${t} PRIVATE sagline)
+  add_test(NAME ${t} COMMAND ${t})
+endforeach()

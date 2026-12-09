@@ -1,0 +1,27 @@
+cmake_minimum_required(VERSION 3.24)
+project(sagline_core LANGUAGES CXX CUDA)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CUDA_STANDARD 17)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+# 87 = Jetson Orin, 120 = RTX 50 series (the development laptop)
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+  set(CMAKE_CUDA_ARCHITECTURES 87 120)
+endif()
+
+find_package(OpenMP REQUIRED)
+find_package(CUDAToolkit REQUIRED)
+
+add_library(sagline STATIC
+  src/config.cpp
+  src/stream.cpp
+)
+target_include_directories(sagline PUBLIC include)
+target_link_libraries(sagline PUBLIC OpenMP::OpenMP_CXX CUDA::cudart)
+target_compile_options(sagline PRIVATE
+  $<$<COMPILE_LANGUAGE:CXX>:-O3 -Wall -Wextra>
+  $<$<COMPILE_LANGUAGE:CUDA>:-O3 --extended-lambda --expt-relaxed-constexpr -Xcompiler=-fopenmp>)
+

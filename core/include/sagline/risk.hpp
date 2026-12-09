@@ -69,7 +69,8 @@ struct ConductorPhysics {
     int worst_hot = -1;      // plausible candidate with the deepest hot-day sag
     std::vector<int> used;   // candidates that count: the plausible ones, or all if none is
     // Tabulated states. hot[k] and blow_pos/neg[k] follow cands[k]; blowout
-    // is tabulated for both wind directions.
+    // is tabulated for both wind directions. Each state is the surveyed curve
+    // moved by that state's change in sag and swing.
     Polyline survey;
     std::vector<Polyline> hot, blow_pos, blow_neg;
     // How far each state can move the conductor from its survey position:

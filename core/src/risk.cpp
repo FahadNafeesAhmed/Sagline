@@ -138,18 +138,23 @@ ConductorPhysics conductor_physics(const ConductorFit& cf, const Span& span, dou
     for (size_t i = 0; i < ph.cands.size(); ++i)
         if (ph.cands[i].plausible || !any_plausible) ph.used.push_back(int(i));
 
-    // tabulate the hot-day and blowout states of every candidate
+    // Tabulate the hot-day and blowout states of every candidate. Each state is
+    // a change from where the wire was seen: the hot day lowers it by its extra
+    // sag, blowout swings its drop out sideways. Sideways, the states start from
+    // the surveyed curve, not the straight line between the poles: a fitted
+    // sideways tilt that the survey wind cannot explain (a short or partial
+    // view of the wire) must not count as movement.
     for (const CandidateState& k : ph.cands) {
         const double th = k.swing_deg * M_PI / 180.0, sn = std::sin(th), cs = std::cos(th);
         auto chord = [&](double u) { return ph.zA + (ph.zB - ph.zA) * u / S; };
         ph.hot.push_back(tabulate(S, [&](double u, double& v, double& z) {
-            v = f.v0 + f.v1 * u;
+            v = f.v_at(u);
             z = chord(u) - catenary_drop(k.a_hot, actual, u);
         }));
         for (int side : {1, -1})
             (side > 0 ? ph.blow_pos : ph.blow_neg).push_back(tabulate(S, [&](double u, double& v, double& z) {
                 const double d = catenary_drop(k.a_blow, actual, u);
-                v = f.v0 + f.v1 * u + side * d * sn;
+                v = f.v_at(u) + side * d * sn;
                 z = chord(u) - d * cs;
             }));
     }
@@ -270,11 +275,11 @@ double clearance(const ConductorFit& cf, const ConductorPhysics& ph, const SpanF
         const CandidateState& k = ph.cands[ki];
         const double a = st == State::Hot ? k.a_hot : k.a_blow;
         const double th = st == State::Hot ? 0.0 : k.swing_deg * M_PI / 180.0;
-        const double side = (v >= f.v0 + f.v1 * u) ? 1.0 : -1.0;  // wind blows the wire toward the point
+        const double side = (v >= f.v_at(u)) ? 1.0 : -1.0;  // wind blows the wire toward the point
         auto d2 = [&](double t) {
             const double chord = ph.zA + (ph.zB - ph.zA) * t / S;
             const double drop = catenary_drop(a, shape, t);
-            const double cv = f.v0 + f.v1 * t + side * drop * std::sin(th);
+            const double cv = f.v_at(t) + side * drop * std::sin(th);  // from the surveyed curve, as above
             const double cz = chord - drop * std::cos(th);
             const double du = t - u, dv = cv - v, dz = cz - z;
             return du * du + dv * dv + dz * dz;

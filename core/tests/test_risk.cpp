@@ -1,4 +1,5 @@
 // Hot-day and blowout states of a fitted conductor, clearances, priorities.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -89,6 +90,20 @@ int main() {
          std::hypot(3 - bv, zc - bz), 0.0, 0.02);
     truth("blowout closer than survey for a side point",
           clearance(cf, ph, fr, State::Blowout, S / 2, 3, zc) < clearance(cf, ph, fr, State::Survey, S / 2, 3, zc));
+
+    std::printf("-- a fitted sideways tilt is not movement\n");
+    ConductorFit tilted = cf;
+    tilted.fit.tan_swing = 5.0;  // 79 degrees: far more than the survey wind can do
+    const ConductorPhysics pt = conductor_physics(tilted, span, S, 90.0, rp);
+    const double vt = tilted.fit.v_at(S / 2);
+    near("tilted: the surveyed wire sits off the pole-to-pole line (m)", vt, 5.0 * k.sag_survey, 0.0, 0.01);
+    near("tilted: hot day below the surveyed wire loses only the extra sag",
+         clearance(tilted, pt, fr, State::Hot, S / 2, vt, zc - 3), 3.0 - extra, 0.0, 0.02);
+    near("tilted: tabulated hot day agrees", state_distance(pt, State::Hot, S / 2, vt, zc - 3, pt.window), 3.0 - extra,
+         0.0, 0.02);
+    double tilt_move = 0;
+    for (float m : pt.move_hot) tilt_move = std::max(tilt_move, double(m));
+    near("tilted: largest hot-day move is the extra sag (m)", tilt_move, extra, 0.0, 0.02);
 
     std::printf("-- tabulated states (fast path used by the pipeline)\n");
     std::mt19937 rng(3);

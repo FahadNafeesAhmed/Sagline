@@ -35,6 +35,7 @@ add_library(sagline STATIC
   src/pipeline.cpp
   src/pipeline_trees.cpp
   src/assess.cpp
+  src/outputs.cpp
 )
 target_include_directories(sagline PUBLIC include)
 target_link_libraries(sagline PUBLIC OpenMP::OpenMP_CXX CUDA::cudart)
@@ -44,6 +45,8 @@ target_compile_options(sagline PRIVATE
 
 add_executable(sagline_features apps/sagline_features.cpp)
 target_link_libraries(sagline_features PRIVATE sagline)
+add_executable(sagline_onboard apps/sagline_onboard.cpp)
+target_link_libraries(sagline_onboard PRIVATE sagline)
 
 enable_testing()
 foreach(t test_physics test_classify test_geo test_fit test_wires test_trees test_risk test_orphans)

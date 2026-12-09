@@ -68,3 +68,42 @@ def test_smlp_layout(tmp_path):
 def test_feature_names_and_paths():
     assert len(FEATURE_NAMES) == 31 and FEATURE_NAMES[4] == "A_lin" and FEATURE_NAMES[-1] == "dz_C"
     assert to_linux_path("C:/x/y.sls").endswith("/x/y.sls")
+
+
+def _write_geotiff(path, bands, x0, y0, px, epsg):
+    import tifffile
+    keys = [1, 1, 0, 3, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, epsg]
+    tifffile.imwrite(path, bands, photometric="minisblack", planarconfig="separate", extratags=[
+        (33550, "d", 3, (px, px, 0.0), True),
+        (33922, "d", 6, (0.0, 0.0, 0.0, x0, y0, 0.0), True),
+        (34735, "H", len(keys), keys, True)])
+
+
+def test_health_flags_stressed_and_dead_crowns(tmp_path):
+    import json
+    from sagline import health
+    px, x0, y0, size = 0.1, 500000.0, 5440040.0, 400  # 40 m square, north-up
+    rng = np.random.default_rng(5)
+    img = np.empty((5, size, size), np.float32)
+    img[2], img[3], img[4] = 0.25, 0.27, 0.30  # bare soil: red, red edge, NIR
+    trees, kinds = [], ["healthy"] * 12 + ["stressed", "dead"]
+    cols, rows = np.meshgrid(x0 + (np.arange(size) + 0.5) * px, y0 - (np.arange(size) + 0.5) * px)
+    for i, kind in enumerate(kinds):
+        e, n = x0 + 4 + 8 * (i % 4) + 2, y0 - 4 - 8 * (i // 4) - 2
+        disc = np.hypot(cols - e, rows - n) <= 2.0
+        g = 1 + 0.03 * rng.standard_normal()
+        red, re_, nir = {"healthy": (0.05, 0.25 * g, 0.5), "stressed": (0.06, 0.36, 0.5), "dead": (0.15, 0.2, 0.2)}[kind]
+        img[2][disc], img[3][disc], img[4][disc] = red, re_, nir
+        trees.append({"tree_id": i, "top": {"easting": e, "northing": n}, "crown_radius_m": 2.0})
+    tif = tmp_path / "ortho.tif"
+    _write_geotiff(tif, img, x0, y0, px, 26910)
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "trees.json").write_text(json.dumps({"trees": trees}))
+    (run / "spans.json").write_text(json.dumps({"epsg": 26910}))
+    health.main(["--run", str(run), "--image", str(tif)])
+    res = {r["tree_id"]: r for r in json.loads((run / "health.json").read_text())["trees"]}
+    assert all(res[i]["flag"] == "" and res[i]["pixels"] > 1000 for i in range(12))
+    assert abs(res[0]["ndvi_median"] - 0.818) < 0.01
+    assert res[12]["flag"] == "low vigour" and res[12]["ndre_z"] < -2.5
+    assert res[13]["flag"] == "sparse or dead canopy" and res[13]["ndre_median"] is None

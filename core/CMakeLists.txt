@@ -1,4 +1,10 @@
 cmake_minimum_required(VERSION 3.24)
+# 87 = Jetson Orin, 120 = RTX 50 series (the development laptop). Must be set
+# before project(), which otherwise fills in the compiler default (sm_75) and
+# leaves the GPU to JIT-compile PTX at every start.
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+  set(CMAKE_CUDA_ARCHITECTURES 87 120)
+endif()
 project(sagline_core LANGUAGES CXX CUDA)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -6,10 +12,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CUDA_STANDARD 17)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
-endif()
-# 87 = Jetson Orin, 120 = RTX 50 series (the development laptop)
-if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
-  set(CMAKE_CUDA_ARCHITECTURES 87 120)
 endif()
 
 find_package(OpenMP REQUIRED)

@@ -73,8 +73,20 @@ def state_curve(c: dict, S: float, u: np.ndarray, kind: str, type_name: str, sid
 
 # ------------------------------------------------------------------ outputs
 
-def work_orders(trees: list[dict], health: dict | None = None) -> list[dict]:
-    rows, health = [], health or {}
+def unseen_gap(t: dict, spans: dict) -> float | None:
+    """How far along the span the tree's closest point lies from the part of
+    its conductor that was actually seen (m); beyond it the curve is extrapolated."""
+    s = next((s for s in spans.get("spans", []) if s["span_id"] == t["span_id"]), None)
+    c = next((c for c in s["conductors"] if c["id"] == t["conductor_id"]), None) if s else None
+    if c is None or not c.get("fit") or not t.get("closest_point"):
+        return None
+    f, p = s["frame"], t["closest_point"]
+    u = (p["x"] - f["ax"]) * f["ex"] + (p["y"] - f["ay"]) * f["ey"]
+    return round(max(c["fit"]["u_min"] - u, u - c["fit"]["u_max"], 0.0), 1)
+
+
+def work_orders(trees: list[dict], health: dict | None = None, spans: dict | None = None) -> list[dict]:
+    rows, health, spans = [], health or {}, spans or {}
     for t in sorted(trees, key=lambda t: (t["priority"], t["clearance_m"]["worst"] or 1e9)):
         if t["priority"] > 3:
             continue
@@ -90,6 +102,7 @@ def work_orders(trees: list[dict], health: dict | None = None) -> list[dict]:
             "worst_case_incomplete": t.get("worst_case_incomplete", t["survey_state_only"]),
             "near_unmodelled_wire": t.get("near_unmodelled_wire", False), "reported_after_scan_s": t["latency_s"],
             "vigour": health.get(t["tree_id"], {}).get("flag", ""), "ndre_z": health.get(t["tree_id"], {}).get("ndre_z"),
+            "wire_unseen_m": unseen_gap(t, spans),
         })
     return rows
 
@@ -114,6 +127,8 @@ def write_html(rows: list[dict], run: dict, tile: str, path: Path, images: dict[
         note = "; ".join(x for x in [
             "hot-day sag unknown: nearest wire not between two found poles or too sparse to fit" if r["worst_case_incomplete"] else "",
             "near wire with no fitted curve (distance to its points)" if r["near_unmodelled_wire"] else "",
+            f"wire not seen within {r['wire_unseen_m']:.0f} m of the closest point: its curve is extrapolated there"
+            if (r["wire_unseen_m"] or 0) > 2 else "",
             (f"{r['vigour']} in the multispectral image" + (", and it can fall onto the wire" if (r["fall_margin_m"] or -1) > 0 else ""))
             if r["vigour"] else ""] if x)
         img = images.get(r["tree_id"])
@@ -308,7 +323,7 @@ def main(argv=None):
     args.out.mkdir(parents=True, exist_ok=True)
     run = load_run(args.run)
     tile = args.run.name
-    rows = work_orders(run["trees"], run["health"])
+    rows = work_orders(run["trees"], run["health"], run["spans"])
     images = {}
     if args.stream and (args.run / "labels.bin").exists():
         images = side_views(run, args.stream, args.run / "labels.bin", args.out)

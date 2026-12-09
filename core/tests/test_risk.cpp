@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <random>
 
 #include "check.hpp"
 #include "sagline/pipeline.hpp"
@@ -88,6 +89,33 @@ int main() {
          std::hypot(3 - bv, zc - bz), 0.0, 0.02);
     truth("blowout closer than survey for a side point",
           clearance(cf, ph, fr, State::Blowout, S / 2, 3, zc) < clearance(cf, ph, fr, State::Survey, S / 2, 3, zc));
+
+    std::printf("-- tabulated states (fast path used by the pipeline)\n");
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<double> ru(-5, S + 5), rv(-7, 7), rz(zc - 7, 13);
+    double max_err = 0, min_slack = 1e9;
+    int compared = 0;
+    for (int i = 0; i < 3000; ++i) {
+        const double u = ru(rng), v = rv(rng), z = rz(rng);
+        const double ds = state_distance(ph, State::Survey, u, v, z, ph.window + ph.move_max);
+        for (State st : {State::Survey, State::Hot, State::Blowout}) {
+            const double exact = clearance(cf, ph, fr, st, u, v, z, nullptr, 15.0);
+            const double fast = state_distance(ph, st, u, v, z, ph.window);
+            if (exact < ph.window - 0.01) {
+                max_err = std::max(max_err, std::fabs(fast - exact));
+                ++compared;
+            } else if (exact > ph.window + 0.01 && std::isfinite(fast)) {
+                max_err = std::max(max_err, 1.0);  // must report "beyond window"
+            }
+            if (st != State::Survey && std::isfinite(fast) && std::isfinite(ds)) {
+                const auto& mv = st == State::Hot ? ph.move_hot : ph.move_blow;
+                min_slack = std::min(min_slack, fast - (ds - mv[ph.sample(u)]));
+            }
+        }
+    }
+    std::printf("     %d distances compared within the %.1f m window\n", compared, ph.window);
+    near("tabulated vs exact distance, worst error (m)", max_err, 0.0, 0.0, 0.002);
+    truth("survey distance minus move never exceeds a state distance", min_slack >= -1e-4);
 
     Span partial = span;
     partial.partial = true;

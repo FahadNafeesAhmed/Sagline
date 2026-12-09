@@ -27,6 +27,10 @@ struct RiskParams {
     double fall_lean_deg = 0;
     double corridor = 40;
     double min_rts_share = 0.03, max_rts_share = 0.35;  // plausible survey tension band
+    // A "tree" point this close to a conductor, or inside a found pole's
+    // column, is taken as wire or pole the classifier called vegetation and
+    // left out of the clearance. Anything this close is P1 anyway.
+    double on_wire = 0.3, pole_column = 0.75;
     static RiskParams from(const Config& cfg);
 };
 
@@ -43,12 +47,39 @@ struct CandidateState {
     double swing_deg = 0;                    // blowout angle from vertical
 };
 
+// One conductor state sampled every du metres along the span, for fast
+// distance queries. Sample i sits at u = u0 + i * du.
+struct Polyline {
+    double u0 = 0, du = 0.25;
+    double slope = 0;  // largest |d(v, z)/du| between samples
+    std::vector<float> v, z;
+    size_t size() const { return v.size(); }
+    // Shortest distance from (u, v, z) to the polyline; +inf when it exceeds
+    // `window`. Only samples that can hold the closest point are visited: at
+    // the closest point the offset is square to the curve, so it lies within
+    // window * slope of u along the span.
+    double distance(double u, double v, double z, double window) const;
+};
+
 struct ConductorPhysics {
     bool available = false;  // false for partial spans: both attachments must be seen
     double zA = 0, zB = 0;   // attachment heights from the survey fit
     double ruling_span = 0;
     std::vector<CandidateState> cands;
     int worst_hot = -1;      // plausible candidate with the deepest hot-day sag
+    std::vector<int> used;   // candidates that count: the plausible ones, or all if none is
+    // Tabulated states. hot[k] and blow_pos/neg[k] follow cands[k]; blowout
+    // is tabulated for both wind directions.
+    Polyline survey;
+    std::vector<Polyline> hot, blow_pos, blow_neg;
+    // How far each state can move the conductor from its survey position:
+    // per survey sample, the largest move of any used candidate within
+    // +-window of that sample. Survey distance minus this is a lower bound on
+    // the distance in that state.
+    std::vector<float> move_hot, move_blow;
+    double move_max = 0;
+    double window = 6.3;     // distances beyond this are not needed exactly (m)
+    size_t sample(double u) const;  // nearest survey sample index
 };
 
 ConductorPhysics conductor_physics(const ConductorFit& cf, const Span& span, double ruling_span,
@@ -60,8 +91,14 @@ const char* state_name(State s);
 // Shortest 3-D distance from a point (span frame u, v, z) to a conductor in a
 // state; for Hot and Blowout, the minimum over plausible candidate types.
 // Blowout swings the conductor toward the point (worst wind direction).
-// Returns +inf when the state is not available.
+// Returns +inf when the state is not available. Exact (searches the curve
+// itself, within `search` metres along the span); used for checks.
 double clearance(const ConductorFit& cf, const ConductorPhysics& ph, const SpanFrame& fr, State st, double u, double v,
-                 double z, std::string* controlling_type = nullptr);
+                 double z, std::string* controlling_type = nullptr, double search = 4.0);
+
+// The same from the tabulated polylines: fast, within 1 mm of clearance()
+// up to `window`, +inf beyond it. Blowout takes the worse wind direction.
+double state_distance(const ConductorPhysics& ph, State st, double u, double v, double z, double window,
+                      std::string* controlling_type = nullptr);
 
 }  // namespace sagline

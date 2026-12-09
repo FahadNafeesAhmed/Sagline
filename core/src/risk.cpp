@@ -45,9 +45,34 @@ RiskParams RiskParams::from(const Config& cfg) {
     r.corridor = cfg.num("tree.corridor_m");
     r.min_rts_share = cfg.num("risk.min_rts_share");
     r.max_rts_share = cfg.num("risk.max_rts_share");
+    r.on_wire = cfg.num("risk.on_wire_m", 0.3);
+    r.pole_column = cfg.num("risk.pole_column_m", 0.75);
+    if (r.on_wire >= r.p1_clearance) throw std::runtime_error("risk.on_wire_m must be below risk.p1_clearance_m");
     if (r.p1_clearance > r.utility_clearance) throw std::runtime_error("risk.p1_clearance_m must not exceed line.utility_clearance_m");
     return r;
 }
+
+namespace {
+// Sample a curve every ~0.25 m over [0, S]; at(u, v, z) gives its position.
+template <class F>
+Polyline tabulate(double S, F&& at) {
+    Polyline p;
+    const int n = std::max(2, int(std::ceil(S / 0.25)) + 1);
+    p.u0 = 0;
+    p.du = S / (n - 1);
+    p.v.resize(n);
+    p.z.resize(n);
+    for (int i = 0; i < n; ++i) {
+        double v, z;
+        at(i * p.du, v, z);
+        p.v[i] = float(v);
+        p.z[i] = float(z);
+    }
+    for (int i = 0; i + 1 < n; ++i)
+        p.slope = std::max(p.slope, std::hypot(double(p.v[i + 1] - p.v[i]), double(p.z[i + 1] - p.z[i])) / p.du);
+    return p;
+}
+}  // namespace
 
 const char* state_name(State s) {
     switch (s) {
@@ -62,7 +87,11 @@ ConductorPhysics conductor_physics(const ConductorFit& cf, const Span& span, dou
                                    const RiskParams& rp) {
     ConductorPhysics ph;
     const double S = span.frame.S;
-    if (span.partial || !cf.fit.ok || S <= 0) return ph;
+    ph.window = rp.utility_clearance + rp.growth_m_per_yr * rp.horizon_yr + 1.5;
+    if (!cf.fit.ok || S <= 0) return ph;
+    const CatenaryFit& f = cf.fit;
+    ph.survey = tabulate(S, [&](double u, double& v, double& z) { v = f.v_at(u); z = f.z_at(u); });
+    if (span.partial) return ph;
     ph.available = true;
     ph.zA = cf.fit.z_at(0.0);
     ph.zB = cf.fit.z_at(S);
@@ -105,7 +134,96 @@ ConductorPhysics conductor_physics(const ConductorFit& cf, const Span& span, dou
     if (ph.worst_hot < 0)
         for (size_t i = 0; i < ph.cands.size(); ++i)
             if (ph.worst_hot < 0 || ph.cands[i].sag_hot > ph.cands[ph.worst_hot].sag_hot) ph.worst_hot = int(i);
+    const bool any_plausible = ph.cands[ph.worst_hot].plausible;
+    for (size_t i = 0; i < ph.cands.size(); ++i)
+        if (ph.cands[i].plausible || !any_plausible) ph.used.push_back(int(i));
+
+    // tabulate the hot-day and blowout states of every candidate
+    for (const CandidateState& k : ph.cands) {
+        const double th = k.swing_deg * M_PI / 180.0, sn = std::sin(th), cs = std::cos(th);
+        auto chord = [&](double u) { return ph.zA + (ph.zB - ph.zA) * u / S; };
+        ph.hot.push_back(tabulate(S, [&](double u, double& v, double& z) {
+            v = f.v0 + f.v1 * u;
+            z = chord(u) - catenary_drop(k.a_hot, actual, u);
+        }));
+        for (int side : {1, -1})
+            (side > 0 ? ph.blow_pos : ph.blow_neg).push_back(tabulate(S, [&](double u, double& v, double& z) {
+                const double d = catenary_drop(k.a_blow, actual, u);
+                v = f.v0 + f.v1 * u + side * d * sn;
+                z = chord(u) - d * cs;
+            }));
+    }
+    // how far each state moves the conductor, then the largest move within +-window
+    const size_t n = ph.survey.size();
+    std::vector<float> mh(n, 0.f), mb(n, 0.f);
+    for (int k : ph.used)
+        for (size_t i = 0; i < n; ++i) {
+            const double sv = ph.survey.v[i], sz = ph.survey.z[i];
+            mh[i] = std::max(mh[i], float(std::hypot(ph.hot[k].v[i] - sv, ph.hot[k].z[i] - sz)));
+            mb[i] = std::max(mb[i], float(std::hypot(ph.blow_pos[k].v[i] - sv, ph.blow_pos[k].z[i] - sz)));
+            mb[i] = std::max(mb[i], float(std::hypot(ph.blow_neg[k].v[i] - sv, ph.blow_neg[k].z[i] - sz)));
+        }
+    const int w = int(std::ceil((ph.window + ph.survey.du) / ph.survey.du));
+    ph.move_hot.assign(n, 0.f);
+    ph.move_blow.assign(n, 0.f);
+    for (size_t i = 0; i < n; ++i) {
+        const size_t a = i > size_t(w) ? i - w : 0, b = std::min(n - 1, i + w);
+        for (size_t j = a; j <= b; ++j) {
+            ph.move_hot[i] = std::max(ph.move_hot[i], mh[j]);
+            ph.move_blow[i] = std::max(ph.move_blow[i], mb[j]);
+        }
+        ph.move_max = std::max(ph.move_max, double(std::max(ph.move_hot[i], ph.move_blow[i])));
+    }
     return ph;
+}
+
+size_t ConductorPhysics::sample(double u) const {
+    const long i = std::lround((u - survey.u0) / survey.du);
+    return size_t(std::max(0L, std::min(long(survey.size()) - 1, i)));
+}
+
+double Polyline::distance(double u, double v, double z, double window) const {
+    const int n = int(size());
+    if (n == 0) return kInf;
+    auto d2_point = [&](int i) {
+        const double du_ = u - (u0 + i * du), dv = v - this->v[i], dz = z - this->z[i];
+        return du_ * du_ + dv * dv + dz * dz;
+    };
+    double best = kInf;
+    // the two ends can be closest without the offset being square to the curve
+    if (std::fabs(u - u0) <= window) best = std::min(best, d2_point(0));
+    if (std::fabs(u - (u0 + (n - 1) * du)) <= window) best = std::min(best, d2_point(n - 1));
+    const double uw = window * std::min(1.0, slope) + du;
+    const int i0 = std::max(0, std::min(n - 1, int(std::floor((u - uw - u0) / du))));
+    const int i1 = std::max(0, std::min(n - 1, int(std::ceil((u + uw - u0) / du))));
+    if (i0 == i1) best = std::min(best, d2_point(i0));
+    for (int i = i0; i < i1; ++i) {
+        const double ua = u0 + i * du;
+        const double ev = this->v[i + 1] - this->v[i], ez = this->z[i + 1] - this->z[i];
+        const double pu = u - ua, pv = v - this->v[i], pz = z - this->z[i];
+        const double t = std::max(0.0, std::min(1.0, (pu * du + pv * ev + pz * ez) / (du * du + ev * ev + ez * ez)));
+        const double qu = pu - t * du, qv = pv - t * ev, qz = pz - t * ez;
+        best = std::min(best, qu * qu + qv * qv + qz * qz);
+    }
+    const double d = std::sqrt(best);
+    return d <= window ? d : kInf;
+}
+
+double state_distance(const ConductorPhysics& ph, State st, double u, double v, double z, double window,
+                      std::string* controlling) {
+    if (st == State::Survey) return ph.survey.distance(u, v, z, window);
+    if (!ph.available) return kInf;
+    double best = kInf;
+    for (int k : ph.used) {
+        const double d = st == State::Hot ? ph.hot[k].distance(u, v, z, window)
+                                          : std::min(ph.blow_pos[k].distance(u, v, z, window),
+                                                     ph.blow_neg[k].distance(u, v, z, window));
+        if (d < best) {
+            best = d;
+            if (controlling) *controlling = ph.cands[k].type;
+        }
+    }
+    return best;
 }
 
 namespace {
@@ -134,9 +252,9 @@ double min_over_u(F&& dist2, double lo, double hi) {
 }  // namespace
 
 double clearance(const ConductorFit& cf, const ConductorPhysics& ph, const SpanFrame& fr, State st, double u, double v,
-                 double z, std::string* controlling) {
+                 double z, std::string* controlling, double search) {
     const double S = fr.S;
-    const double lo = std::max(0.0, std::min(S, u - 4.0)), hi = std::max(0.0, std::min(S, u + 4.0));
+    const double lo = std::max(0.0, std::min(S, u - search)), hi = std::max(0.0, std::min(S, u + search));
     const CatenaryFit& f = cf.fit;
     if (st == State::Survey) {
         auto d2 = [&](double t) {
@@ -148,8 +266,8 @@ double clearance(const ConductorFit& cf, const ConductorPhysics& ph, const SpanF
     if (!ph.available) return kInf;
     const SpanShape shape{S, ph.zB - ph.zA};
     double best = kInf;
-    for (const CandidateState& k : ph.cands) {
-        if (!k.plausible && ph.cands[ph.worst_hot].plausible) continue;
+    for (int ki : ph.used) {
+        const CandidateState& k = ph.cands[ki];
         const double a = st == State::Hot ? k.a_hot : k.a_blow;
         const double th = st == State::Hot ? 0.0 : k.swing_deg * M_PI / 180.0;
         const double side = (v >= f.v0 + f.v1 * u) ? 1.0 : -1.0;  // wind blows the wire toward the point

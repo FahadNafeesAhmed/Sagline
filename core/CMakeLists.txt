@@ -26,6 +26,7 @@ add_library(sagline STATIC
   src/classify.cu
   src/geo.cpp
   src/catenary_fit.cpp
+  src/wires.cpp
 )
 target_include_directories(sagline PUBLIC include)
 target_link_libraries(sagline PUBLIC OpenMP::OpenMP_CXX CUDA::cudart)
@@ -37,7 +38,7 @@ add_executable(sagline_features apps/sagline_features.cpp)
 target_link_libraries(sagline_features PRIVATE sagline)
 
 enable_testing()
-foreach(t test_physics test_classify test_geo test_fit)
+foreach(t test_physics test_classify test_geo test_fit test_wires)
   add_executable(${t} tests/${t}.cpp)
   target_link_libraries(${t} PRIVATE sagline)
   add_test(NAME ${t} COMMAND ${t})

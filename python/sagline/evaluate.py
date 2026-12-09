@@ -301,8 +301,8 @@ def score_trees(d: dict, utility_clearance: float) -> dict:
     pred = d["tree"].astype(np.int64)
     g_size, p_size, pairs = instance_overlap(gt_ids, pred)
     wire = xyz[d["gt_src"] == classes.DALES2_POWERLINE]
-    if len(wire) == 0:
-        return {"note": "no power line in tile"}
+    if len(wire) == 0:  # every P1/P2 flag here is a false alarm
+        return {"note": "no power line in tile", "flagged_p1_p2": sum(t["priority"] <= 2 for t in d["trees"])}
     wire_xy, wire_xyz = cKDTree(wire[::5, :2]), cKDTree(wire)
     gt_pts, pred_pts = groups(gt_ids, 1), groups(pred, 0)
     truth_clear, in_scope = {}, set()
@@ -448,6 +448,7 @@ def combine(results: list[dict]) -> dict:
     t["flagged_true_clearance_m_share_under_6"] = ratio(sum(c < 6 for c in flagged), len(flagged))
     moved = [c for x in tr for c in x.get("flagged_true_worst_m", [])]
     t["flagged_true_worst_m_share_under_3"] = ratio(sum(c < 3 for c in moved), len(moved))
+    t["flagged_p1_p2_on_tiles_without_line"] = sum(r["trees"]["flagged_p1_p2"] for r in results if "note" in r["trees"])
     tot["trees"] = t
     tm = [r["timing"] for r in results]
     tot["timing"] = {
@@ -476,6 +477,7 @@ def main(argv=None):
     ap.add_argument("--streams", type=Path, default=Path("data/streams"))
     ap.add_argument("--runs", type=Path, default=Path("out"))
     ap.add_argument("--report", type=Path, required=True)
+    ap.add_argument("--headline-skip", nargs="*", default=[], help="tiles left out of a second total, total_headline")
     ap.add_argument("tiles", nargs="+")
     args = ap.parse_args(argv)
     cfg = load_config(args.config)
@@ -485,6 +487,8 @@ def main(argv=None):
         results.append(r)
         print(json.dumps(strip_private({k: r[k] for k in ["tile", "poles", "conductors"]}))[:600])
     report = {"total": combine(results), "tiles": results}
+    if args.headline_skip:
+        report["total_headline"] = combine([r for r in results if r["tile"] not in args.headline_skip])
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(strip_private(report), indent=1))
     print(json.dumps(strip_private(report["total"]), indent=1))

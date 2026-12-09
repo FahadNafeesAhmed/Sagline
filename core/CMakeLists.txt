@@ -28,6 +28,7 @@ add_library(sagline STATIC
   src/catenary_fit.cpp
   src/wires.cpp
   src/trees.cpp
+  src/risk.cpp
 )
 target_include_directories(sagline PUBLIC include)
 target_link_libraries(sagline PUBLIC OpenMP::OpenMP_CXX CUDA::cudart)

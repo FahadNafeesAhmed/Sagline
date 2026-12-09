@@ -2,6 +2,8 @@
 // fitted catenary per conductor.
 #pragma once
 
+#include <functional>
+#include <string>
 #include <vector>
 
 #include "sagline/catenary_fit.hpp"
@@ -19,6 +21,9 @@ struct WireParams {
     double support_min_height = 6.0; // a pole must reach this height above ground
     int support_min_points = 15;
     double attach_radius = 3.0;      // wires passing this close to a pole end at it
+    int support_min_wire_points = 15;      // a pole must hold this many wire points near its top
+    double support_max_shaft_radius = 0.8; // a shaft wider than this (m) is not a pole shaft
+    double support_max_veg_share = 0.5;    // shaftless column this vegetated is a tree
     double span_min_length = 8.0;
     double span_max_length = 450.0;
     double span_min_coverage = 0.5;  // share of the span length that must show wire points
@@ -33,11 +38,27 @@ struct Support {
     double z_base = 0, z_top = 0;
     double s = 0;                 // along-track position (set by the pipeline)
     int n_points = 0;
+    double shaft_radius = 1e9;    // 80th percentile distance of shaft points from the axis; 1e9 = no shaft seen
+    int column_points = 0;        // support points within 1 m of the axis, 2 m or more above ground
+    int wire_points = 0;          // wire points near the top (set by verify_support)
+    double veg_share = 0;         // vegetation share of the column (set by verify_support)
+    std::string reject;           // why verify_support turned it down; empty when accepted
 };
 
-// Poles from support-class points: connected 1 m cells, tall enough.
+// Pole candidates from support-class points: connected 1 m cells, tall enough.
 std::vector<Support> find_supports(const float* x, const float* y, const float* z, const float* hag, size_t n,
                                    const WireParams& p);
+
+// What the pole check needs from the rest of the cloud: how many points of
+// a class lie in a vertical cylinder of radius r around (x, y), zlo..zhi.
+struct SupportContext {
+    std::function<int(double x, double y, double r, double zlo, double zhi)> wire_count, veg_count;
+};
+
+// A candidate is a support only if it holds wire: enough wire points near
+// its top. A column with no thin shaft that is mostly vegetation is a tree
+// trunk the classifier took for a pole. Fills wire_points, veg_share, reject.
+bool verify_support(Support& s, const SupportContext& ctx, const WireParams& p);
 
 struct ConductorFit {
     int id = -1;                   // unique over the flight (set by the pipeline)
@@ -78,9 +99,13 @@ std::vector<Span> spans_between_supports(const float* x, const float* y, const f
                                          const WireParams& p, std::vector<char>& taken);
 
 // Wire pieces no pole-to-pole span explains (pole missed, or cut by the data
-// edge): one partial span per connected piece.
+// edge): one partial span per connected piece. In flight, s_along gives each
+// point's distance along the route: a piece is only handled once all of it
+// lies before s_cutoff, so it can no longer grow. A handled piece is never
+// looked at again, whether or not it becomes a span.
 std::vector<Span> spans_from_leftovers(const float* x, const float* y, const float* z, size_t n,
-                                       const std::vector<Support>& supports, const WireParams& p, std::vector<char>& taken);
+                                       const std::vector<Support>& supports, const WireParams& p, std::vector<char>& taken,
+                                       const float* s_along = nullptr, double s_cutoff = 1e300);
 
 // Split a span's points into conductors and fit each one.
 void separate_and_fit(const float* x, const float* y, const float* z, Span& span, const WireParams& p);

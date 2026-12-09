@@ -27,6 +27,8 @@ add_library(sagline STATIC
   src/geo.cpp
   src/catenary_fit.cpp
   src/wires.cpp
+  src/supports.cpp
+  src/leftovers.cpp
   src/trees.cpp
   src/risk.cpp
 )

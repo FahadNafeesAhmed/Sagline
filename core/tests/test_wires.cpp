@@ -108,5 +108,54 @@ int main() {
     size_t left = 0;
     for (char t : taken) left += !t;
     near("wire points left unexplained", double(left), 0.0, 0.0, 0.0);
+
+    std::printf("pole check\n");
+    SupportContext ctx;
+    ctx.wire_count = [&](double x, double y, double r, double zlo, double zhi) {
+        int c = 0;
+        for (size_t i = 0; i < wires.x.size(); ++i)
+            c += std::hypot(wires.x[i] - x, wires.y[i] - y) <= r && wires.z[i] >= zlo && wires.z[i] <= zhi;
+        return c;
+    };
+    ctx.veg_count = [](double, double, double, double, double) { return 0; };
+    for (Support& s : sup) {
+        near("shaft radius of a 0.15 m pole (m)", s.shaft_radius, 0.15, 0.0, 0.05);  // axis estimate is a few cm off
+        truth("pole holding wire accepted", verify_support(s, ctx, p));
+    }
+    // a pole-shaped column far from any wire: a street light, or a trunk
+    Support lone = sup[0];
+    lone.x += 30.0;
+    lone.y -= 30.0;
+    truth("pole with no wire refused", !verify_support(lone, ctx, p) && lone.reject == "no wire at the top");
+    // a shaftless column under the wire, mostly vegetation: a tree trunk
+    Support trunk = sup[1];
+    trunk.shaft_radius = 1e9;
+    trunk.column_points = 20;
+    SupportContext leafy = ctx;
+    leafy.veg_count = [](double, double, double, double, double) { return 200; };
+    truth("shaftless vegetated column refused", !verify_support(trunk, leafy, p));
+    trunk.shaft_radius = 0.2;  // the same column with a thin shaft is a pole among trees
+    truth("thin shaft among trees accepted", verify_support(trunk, leafy, p));
+
+    std::printf("bent leftover wire, no poles: split into straight runs\n");
+    Cloud bent;
+    const double cx = 300, cy = 300;
+    add_span(bent, rng, cx - 60.0, cy, cx, cy);                                      // west leg
+    add_span(bent, rng, cx, cy, cx + 60.0 * std::cos(1.2), cy + 60.0 * std::sin(1.2));  // 69 degree turn
+    std::vector<char> bt(bent.x.size(), 0);
+    std::vector<Span> runs = spans_from_leftovers(bent.x.data(), bent.y.data(), bent.z.data(), bent.x.size(), {}, p, bt);
+    near("straight runs", double(runs.size()), 2.0, 0.0);
+    std::sort(runs.begin(), runs.end(), [](const Span& a, const Span& b) { return std::fabs(a.frame.ey) < std::fabs(b.frame.ey); });
+    if (runs.size() == 2) {
+        // each leg ends at the corner where the missed angle pole stands: 0 to 59.7 m of wire
+        double ex, ey;
+        runs[0].frame.to_xy(runs[0].frame.ex > 0 ? runs[0].frame.S : 0.0, 0, ex, ey);
+        near("west leg ends at the corner (m)", std::hypot(ex - cx, ey - cy), 0.0, 0.0, 0.3);
+        near("west leg length (m)", runs[0].frame.S, 59.7, 0.0, 0.5);
+        near("west leg heading error (deg)", std::asin(std::fabs(runs[0].frame.ey)) * 180 / M_PI, 0.0, 0.0, 1.0);
+        near("turned leg length (m)", runs[1].frame.S, 59.7, 0.0, 0.5);
+        near("turned leg heading (deg)", std::acos(std::fabs(runs[1].frame.ex)) * 180 / M_PI, 1.2 * 180 / M_PI, 0.0, 1.0);
+        truth("both partial", runs[0].partial && runs[1].partial);
+    }
     return sagline_test::finish("test_wires");
 }

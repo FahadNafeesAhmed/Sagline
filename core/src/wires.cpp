@@ -7,8 +7,12 @@
 
 #include "sagline/config.hpp"
 #include "sagline/spatial.hpp"
+#include "wires_internal.hpp"
 
 namespace sagline {
+
+using detail::coverage_of;
+using detail::frame_between;
 
 WireParams WireParams::from(const Config& cfg) {
     WireParams p;
@@ -20,68 +24,18 @@ WireParams WireParams::from(const Config& cfg) {
     p.support_min_height = cfg.num("support.min_height_m");
     p.support_min_points = int(cfg.num("support.min_points", p.support_min_points));
     p.attach_radius = cfg.num("support.attach_radius_m");
+    p.support_min_wire_points = int(cfg.num("support.min_wire_points", p.support_min_wire_points));
+    p.support_max_shaft_radius = cfg.num("support.max_shaft_radius_m", p.support_max_shaft_radius);
+    p.support_max_veg_share = cfg.num("support.max_veg_share", p.support_max_veg_share);
     p.span_min_length = cfg.num("span.min_length_m");
     p.span_max_length = cfg.num("span.max_length_m", p.span_max_length);
     p.span_min_coverage = cfg.num("span.min_coverage", p.span_min_coverage);
     return p;
 }
 
-// ------------------------------------------------------------------ supports
+namespace detail {
 
-std::vector<Support> find_supports(const float* x, const float* y, const float* z, const float* hag, size_t n,
-                                   const WireParams& p) {
-    std::unordered_map<uint64_t, int> cell_id;
-    std::vector<std::vector<int>> cell_pts;
-    std::vector<std::pair<int64_t, int64_t>> cell_xy;
-    for (size_t i = 0; i < n; ++i) {
-        const int64_t ix = int64_t(std::floor(x[i] / p.support_cell)), iy = int64_t(std::floor(y[i] / p.support_cell));
-        auto [it, fresh] = cell_id.emplace(GridIndex2D::key(ix, iy), int(cell_pts.size()));
-        if (fresh) { cell_pts.emplace_back(); cell_xy.emplace_back(ix, iy); }
-        cell_pts[it->second].push_back(int(i));
-    }
-    UnionFind uf(int(cell_pts.size()));
-    for (size_t c = 0; c < cell_pts.size(); ++c)
-        for (int dx = -1; dx <= 1; ++dx)
-            for (int dy = -1; dy <= 1; ++dy) {
-                auto it = cell_id.find(GridIndex2D::key(cell_xy[c].first + dx, cell_xy[c].second + dy));
-                if (it != cell_id.end()) uf.unite(int(c), it->second);
-            }
-    std::map<int, std::vector<int>> comps;
-    for (size_t c = 0; c < cell_pts.size(); ++c) {
-        auto& v = comps[uf.find(int(c))];
-        v.insert(v.end(), cell_pts[c].begin(), cell_pts[c].end());
-    }
-    std::vector<Support> out;
-    for (auto& [root, pts] : comps) {
-        if (int(pts.size()) < p.support_min_points) continue;
-        float top_hag = -1e30f, top_z = -1e30f, base_z = 0;
-        for (int i : pts)
-            if (hag[i] > top_hag) { top_hag = hag[i]; top_z = z[i]; base_z = z[i] - hag[i]; }
-        if (top_hag < p.support_min_height) continue;
-        // pole axis from the lower half (the shaft), not the crossarm on top
-        std::vector<double> sx, sy;
-        for (int i : pts)
-            if (hag[i] < 0.6f * top_hag) { sx.push_back(x[i]); sy.push_back(y[i]); }
-        if (sx.size() < 3)
-            for (int i : pts) { sx.push_back(x[i]); sy.push_back(y[i]); }
-        std::nth_element(sx.begin(), sx.begin() + sx.size() / 2, sx.end());
-        std::nth_element(sy.begin(), sy.begin() + sy.size() / 2, sy.end());
-        Support s;
-        s.x = sx[sx.size() / 2];
-        s.y = sy[sy.size() / 2];
-        s.z_top = top_z;
-        s.z_base = base_z;
-        s.n_points = int(pts.size());
-        out.push_back(s);
-    }
-    return out;
-}
-
-// ------------------------------------------------------------------- spans
-
-namespace {
-
-double coverage_of(const std::vector<double>& u, double from, double to, double bin = 2.0) {
+double coverage_of(const std::vector<double>& u, double from, double to, double bin) {
     if (to <= from) return 0.0;
     const int nb = std::max(1, int(std::ceil((to - from) / bin)));
     std::vector<char> hit(nb, 0);
@@ -185,7 +139,7 @@ std::vector<Span> spans_between_supports(const float* x, const float* y, const f
     return out;
 }
 
-namespace {
+namespace detail {
 
 // Where a run of conductors crosses an unseen pole, the wires peak. Split there.
 std::vector<double> peak_cuts(const std::vector<double>& u, const std::vector<double>& z, double min_len) {
@@ -220,84 +174,6 @@ std::vector<double> peak_cuts(const std::vector<double>& u, const std::vector<do
 }
 
 }  // namespace
-
-std::vector<Span> spans_from_leftovers(const float* x, const float* y, const float* z, size_t n,
-                                       const std::vector<Support>& supports, const WireParams& p, std::vector<char>& taken) {
-    std::vector<int> ids;
-    for (size_t i = 0; i < n; ++i)
-        if (!taken[i]) ids.push_back(int(i));
-    GridIndex2D idx(p.link_gap);
-    for (size_t k = 0; k < ids.size(); ++k) idx.insert(int(k), x[ids[k]], y[ids[k]]);
-    UnionFind uf(int(ids.size()));
-    const double g2 = p.link_gap * p.link_gap;
-    for (size_t k = 0; k < ids.size(); ++k) {
-        const int i = ids[k];
-        idx.around(x[i], y[i], p.link_gap, [&](int m) {
-            if (m <= int(k)) return;
-            const int j = ids[m];
-            const double dx = x[i] - x[j], dy = y[i] - y[j], dz = z[i] - z[j];
-            if (dx * dx + dy * dy + dz * dz <= g2) uf.unite(int(k), m);
-        });
-    }
-    std::map<int, std::vector<int>> comps;
-    for (size_t k = 0; k < ids.size(); ++k) comps[uf.find(int(k))].push_back(ids[k]);
-
-    std::vector<Span> out;
-    for (auto& [root, pts] : comps) {
-        if (int(pts.size()) < 3 * p.min_points) continue;
-        double mx = 0, my = 0;
-        for (int i : pts) { mx += x[i]; my += y[i]; }
-        mx /= pts.size(); my /= pts.size();
-        double sxx = 0, sxy = 0, syy = 0;
-        for (int i : pts) {
-            const double dx = x[i] - mx, dy = y[i] - my;
-            sxx += dx * dx; sxy += dx * dy; syy += dy * dy;
-        }
-        const double ang = 0.5 * std::atan2(2 * sxy, sxx - syy);
-        SpanFrame f;
-        f.ax = mx; f.ay = my; f.ex = std::cos(ang); f.ey = std::sin(ang);
-        std::vector<double> us(pts.size()), zs(pts.size());
-        for (size_t m = 0; m < pts.size(); ++m) {
-            double v;
-            f.to_uv(x[pts[m]], y[pts[m]], us[m], v);
-            zs[m] = z[pts[m]];
-        }
-        const double umin = *std::min_element(us.begin(), us.end()), umax = *std::max_element(us.begin(), us.end());
-        if (umax - umin < p.span_min_length) continue;
-        std::vector<double> cuts = peak_cuts(us, zs, std::max(p.span_min_length, 20.0));
-        cuts.insert(cuts.begin(), umin - 1e-6);
-        cuts.push_back(umax + 1e-6);
-        for (size_t c = 0; c + 1 < cuts.size(); ++c) {
-            Span s;
-            double ax, ay, bx, by;
-            f.to_xy(std::max(cuts[c], umin), 0, ax, ay);
-            f.to_xy(std::min(cuts[c + 1], umax), 0, bx, by);
-            // snap an end to a found pole when one is close
-            for (size_t k = 0; k < supports.size(); ++k) {
-                if (std::hypot(supports[k].x - ax, supports[k].y - ay) <= p.attach_radius + 1.5) { ax = supports[k].x; ay = supports[k].y; s.support_a = int(k); }
-                if (std::hypot(supports[k].x - bx, supports[k].y - by) <= p.attach_radius + 1.5) { bx = supports[k].x; by = supports[k].y; s.support_b = int(k); }
-            }
-            s.frame = frame_between(ax, ay, bx, by);
-            if (s.frame.S < p.span_min_length) continue;
-            std::vector<double> su;
-            for (size_t m = 0; m < pts.size(); ++m)
-                if (us[m] >= cuts[c] && us[m] < cuts[c + 1]) {
-                    s.members.push_back(pts[m]);
-                    double u, v;
-                    s.frame.to_uv(x[pts[m]], y[pts[m]], u, v);
-                    su.push_back(u);
-                }
-            if (int(s.members.size()) < 3 * p.min_points) continue;
-            s.coverage = coverage_of(su, 0.0, s.frame.S);
-            s.partial = s.support_a < 0 || s.support_b < 0;
-            for (int i : s.members) taken[i] = 1;
-            out.push_back(std::move(s));
-        }
-    }
-    return out;
-}
-
-// ------------------------------------------------------ conductor separation
 
 void separate_and_fit(const float* x, const float* y, const float* z, Span& span, const WireParams& p) {
     span.conductors.clear();

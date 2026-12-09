@@ -33,6 +33,9 @@ target_compile_options(sagline PRIVATE
   $<$<COMPILE_LANGUAGE:CXX>:-O3 -Wall -Wextra>
   $<$<COMPILE_LANGUAGE:CUDA>:-O3 --extended-lambda --expt-relaxed-constexpr -Xcompiler=-fopenmp>)
 
+add_executable(sagline_features apps/sagline_features.cpp)
+target_link_libraries(sagline_features PRIVATE sagline)
+
 enable_testing()
 foreach(t test_physics test_classify test_geo test_fit)
   add_executable(${t} tests/${t}.cpp)

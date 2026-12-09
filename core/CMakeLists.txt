@@ -19,6 +19,7 @@ add_library(sagline STATIC
   src/config.cpp
   src/stream.cpp
   src/physics.cpp
+  src/ground.cpp
 )
 target_include_directories(sagline PUBLIC include)
 target_link_libraries(sagline PUBLIC OpenMP::OpenMP_CXX CUDA::cudart)

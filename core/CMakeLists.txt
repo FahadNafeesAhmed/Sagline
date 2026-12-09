@@ -32,6 +32,8 @@ add_library(sagline STATIC
   src/orphans.cpp
   src/trees.cpp
   src/risk.cpp
+  src/pipeline.cpp
+  src/pipeline_trees.cpp
   src/assess.cpp
 )
 target_include_directories(sagline PUBLIC include)

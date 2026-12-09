@@ -14,12 +14,52 @@ TreeParams TreeParams::from(const Config& cfg) {
     p.min_height = cfg.num("tree.min_height_m");
     p.crown_floor = cfg.num("tree.crown_floor_m", p.crown_floor);
     p.max_crown_radius = cfg.num("tree.max_crown_radius_m", p.max_crown_radius);
+    p.thin_max_points = int(cfg.num("tree.thin_max_points", p.thin_max_points));
+    p.thin_radius = cfg.num("tree.thin_radius_m", p.thin_radius);
     return p;
 }
 
 // Popescu & Wynne (2004) fit crown width to height for mixed stands; this is
 // a gentler linear version that keeps neighbouring tops apart in dense stands.
 double top_window(double h) { return std::max(1.0, std::min(3.5, 0.6 + 0.07 * h)); }
+
+namespace {
+
+// Measure each segment's spread; drop the small thin ones (poles) and renumber.
+std::vector<TreeSeg> drop_thin(std::vector<TreeSeg> trees, const float* x, const float* y, size_t n,
+                               const TreeParams& p, std::vector<int>& point_tree) {
+    std::vector<std::vector<int>> members(trees.size());
+    for (size_t i = 0; i < n; ++i)
+        if (point_tree[i] >= 0 && trees[point_tree[i]].n_points < p.thin_max_points) members[point_tree[i]].push_back(int(i));
+    std::vector<int> renum(trees.size(), -1);
+    std::vector<TreeSeg> kept;
+    std::vector<double> a, b, r;
+    for (size_t l = 0; l < trees.size(); ++l) {
+        const std::vector<int>& m = members[l];
+        if (!m.empty()) {
+            a.clear(); b.clear(); r.clear();
+            for (int i : m) { a.push_back(x[i]); b.push_back(y[i]); }
+            const size_t h = a.size() / 2;
+            std::nth_element(a.begin(), a.begin() + h, a.end());
+            std::nth_element(b.begin(), b.begin() + h, b.end());
+            const double mx = a[h], my = b[h];
+            for (int i : m) r.push_back(std::hypot(x[i] - mx, y[i] - my));
+            const size_t q = std::min(r.size() - 1, size_t(0.8 * double(r.size())));
+            std::nth_element(r.begin(), r.begin() + q, r.end());
+            trees[l].spread = r[q];
+            if (trees[l].spread < p.thin_radius) continue;
+        } else {
+            trees[l].spread = -1;  // large: not measured
+        }
+        renum[l] = int(kept.size());
+        kept.push_back(trees[l]);
+    }
+    for (int& t : point_tree)
+        if (t >= 0) t = renum[t];
+    return kept;
+}
+
+}  // namespace
 
 std::vector<TreeSeg> segment_trees(const float* x, const float* y, const float* z, const float* hag, size_t n,
                                    const TreeParams& p, std::vector<int>& point_tree) {
@@ -157,7 +197,7 @@ std::vector<TreeSeg> segment_trees(const float* x, const float* y, const float* 
         trees[l].crown_y /= std::max(cells[l], 1);
         trees[l].crown_radius = std::sqrt(cells[l] * c * c / M_PI);
     }
-    return trees;
+    return drop_thin(std::move(trees), x, y, n, p, point_tree);
 }
 
 }  // namespace sagline

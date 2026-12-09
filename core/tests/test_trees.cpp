@@ -74,5 +74,30 @@ int main() {
     for (size_t i = 0; i < pt.size(); ++i) shrub_assigned += truth_id[i] == 3 && pt[i] >= 0;
     truth("no shrub point assigned to a tree", shrub_assigned == 0);
     truth("top window grows with height", top_window(5) < top_window(25) && top_window(0) >= 1.0 && top_window(60) <= 3.5);
+
+    // a pole the classifier called vegetation: 60 points up a 12 m shaft with
+    // a 1.2 m arm at the top; next to it, a small but real tree
+    std::printf("pole-shaped segment\n");
+    std::vector<float> px, py, pz, ph;
+    std::normal_distribution<double> jit(0.0, 0.08);
+    for (int i = 0; i < 60; ++i) {
+        const double zz = i < 50 ? 2.0 + 10.0 * i / 50.0 : 11.8;
+        const double ax = i < 50 ? 0.0 : -0.6 + 1.2 * (i - 50) / 9.0;
+        px.push_back(float(50 + ax + jit(rng))); py.push_back(float(50 + jit(rng)));
+        pz.push_back(float(100 + zz)); ph.push_back(float(zz));
+    }
+    for (int i = 0; i < 140; ++i) {  // a 5 m tree with a 1.3 m crown: few points, but wide
+        const double r = 1.3 * std::sqrt(uni(rng)), a = 2 * M_PI * uni(rng);
+        const double zz = 5.0 - 1.5 * r / 1.3 + nz(rng);
+        px.push_back(float(60 + r * std::cos(a))); py.push_back(float(50 + r * std::sin(a)));
+        pz.push_back(float(100 + zz)); ph.push_back(float(zz));
+    }
+    std::vector<int> ppt;
+    const std::vector<TreeSeg> pole = segment_trees(px.data(), py.data(), pz.data(), ph.data(), px.size(), p, ppt);
+    truth("the pole is dropped, the small tree kept", pole.size() == 1 && std::fabs(pole[0].top_x - 60) < 1.0);
+    int pole_assigned = 0;
+    for (int i = 0; i < 60; ++i) pole_assigned += ppt[i] >= 0;
+    near("pole points left without a tree", pole_assigned, 0.0, 0.0, 0.0);
+    truth("the small tree's spread was measured", pole.size() == 1 && pole[0].spread > 0.7);
     return sagline_test::finish("test_trees");
 }

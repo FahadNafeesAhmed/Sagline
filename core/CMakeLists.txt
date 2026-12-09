@@ -20,6 +20,8 @@ add_library(sagline STATIC
   src/stream.cpp
   src/physics.cpp
   src/ground.cpp
+  src/mlp.cpp
+  src/classify.cu
 )
 target_include_directories(sagline PUBLIC include)
 target_link_libraries(sagline PUBLIC OpenMP::OpenMP_CXX CUDA::cudart)
@@ -28,7 +30,7 @@ target_compile_options(sagline PRIVATE
   $<$<COMPILE_LANGUAGE:CUDA>:-O3 --extended-lambda --expt-relaxed-constexpr -Xcompiler=-fopenmp>)
 
 enable_testing()
-foreach(t test_physics)
+foreach(t test_physics test_classify)
   add_executable(${t} tests/${t}.cpp)
   target_link_libraries(${t} PRIVATE sagline)
   add_test(NAME ${t} COMMAND ${t})

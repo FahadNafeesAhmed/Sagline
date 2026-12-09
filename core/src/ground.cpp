@@ -6,8 +6,22 @@
 #include <cmath>
 #include <deque>
 #include <limits>
+#include <stdexcept>
+
+#include "sagline/config.hpp"
 
 namespace sagline {
+
+GroundParams GroundParams::from(const Config& cfg) {
+    GroundParams p;
+    p.cell = float(cfg.num("ground.cell_m"));
+    p.max_window_m = float(cfg.num("ground.max_window_m"));
+    p.slope = float(cfg.num("ground.slope"));
+    p.elev_threshold = float(cfg.num("ground.elev_threshold_m"));
+    p.elev_scaler = float(cfg.num("ground.elev_scaler"));
+    if (!(p.cell > 0.f) || !(p.max_window_m >= p.cell)) throw std::runtime_error("ground.cell_m / ground.max_window_m out of range");
+    return p;
+}
 
 namespace {
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();

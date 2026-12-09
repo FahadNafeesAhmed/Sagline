@@ -152,8 +152,8 @@ int main() {
     near("model layers", double(model.dims.size()), 2.0, 0.0);
 
     Config cfg;
-    cfg.set("voxel.size", "0.5");
-    cfg.set("voxel.min_hag", "0.25");
+    cfg.set("voxel.size_m", "0.5");
+    cfg.set("voxel.min_hag_m", "0.25");
     BlockInput in;
     in.x = s.x.data(); in.y = s.y.data(); in.z = s.z.data();
     in.intensity = s.inten.data();

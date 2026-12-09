@@ -120,9 +120,9 @@ class Engine final : public BlockClassifier {
 
 public:
     Engine(const Config& cfg, const MlpModel& model, std::string name) : name_(std::move(name)) {
-        vs_ = float(cfg.num("voxel.size", 0.5));
-        min_hag_ = float(cfg.num("voxel.min_hag", 0.25));
-        if (!(vs_ > 0.f)) throw std::runtime_error("voxel.size must be positive");
+        vs_ = float(cfg.num("voxel.size_m"));
+        min_hag_ = float(cfg.num("voxel.min_hag_m"));
+        if (!(vs_ > 0.f)) throw std::runtime_error("voxel.size_m must be positive");
         have_model_ = !model.empty();
         if (have_model_) {
             w_.assign(model.weights.begin(), model.weights.end());

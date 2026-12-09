@@ -14,6 +14,8 @@
 
 namespace sagline {
 
+class Config;
+
 struct Grid2D {
     double x0 = 0, y0 = 0;  // lower-left corner of cell (0,0), local frame
     float cell = 1.f;
@@ -32,6 +34,7 @@ struct GroundParams {
     float slope = 0.15f;
     float elev_threshold = 0.45f;
     float elev_scaler = 1.2f;
+    static GroundParams from(const Config& cfg);  // ground.* keys
 };
 
 struct GroundResult {

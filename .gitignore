@@ -24,5 +24,5 @@ viewer/
 
 # reports: only the final score files are kept
 reports/*
-!reports/dev5.json
+!reports/dev6.json
 !reports/test*.json

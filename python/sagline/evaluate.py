@@ -427,6 +427,7 @@ def combine(results: list[dict]) -> dict:
     c["fit_median_abs_z_cm"] = round(100 * float(np.median(np.abs(rz))), 2) if len(rz) else None
     c["sag_error_cm_mean"] = round(100 * float(np.mean(se)), 2) if len(se) else None
     c["sag_error_cm_mean_abs"] = round(100 * float(np.mean(np.abs(se))), 2) if len(se) else None
+    c["sag_error_cm_rmse"] = round(100 * float(np.sqrt(np.mean(se ** 2))), 2) if len(se) else None
     c["sag_compared"] = int(len(se))
     c["impure_conductors"] = s("conductors", "impure_conductors")
     tot["conductors"] = c

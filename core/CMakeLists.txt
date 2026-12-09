@@ -29,6 +29,7 @@ add_library(sagline STATIC
   src/wires.cpp
   src/supports.cpp
   src/leftovers.cpp
+  src/orphans.cpp
   src/trees.cpp
   src/risk.cpp
 )
@@ -42,7 +43,7 @@ add_executable(sagline_features apps/sagline_features.cpp)
 target_link_libraries(sagline_features PRIVATE sagline)
 
 enable_testing()
-foreach(t test_physics test_classify test_geo test_fit test_wires test_trees)
+foreach(t test_physics test_classify test_geo test_fit test_wires test_trees test_orphans)
   add_executable(${t} tests/${t}.cpp)
   target_link_libraries(${t} PRIVATE sagline)
   add_test(NAME ${t} COMMAND ${t})
